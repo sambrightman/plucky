@@ -1,5 +1,7 @@
 # plucky
 
+<img src="assets/logo.png" alt="A plucky chick in a red scarf, braving the breeze" width="200" align="right">
+
 Pick strings out of what the terminal has already shown, from the keyboard,
 and put them on the command line.
 
