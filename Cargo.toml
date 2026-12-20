@@ -1,0 +1,16 @@
+[package]
+name = "plucky"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+libc = "0.2.192"
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
+unicode-width = "0.2.3"
+vte = "0.15.0"
+
+[dev-dependencies]
+vt100 = "0.18.1"

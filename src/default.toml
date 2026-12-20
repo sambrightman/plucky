@@ -1,0 +1,170 @@
+# plucky configuration.
+#
+# This is the built-in configuration. To change it, write only what differs
+# to ~/.config/plucky/config.toml (or the file named by $PLUCKY_CONFIG):
+#
+#   - a top-level setting replaces the one here;
+#   - a [[matcher]] with a name used here replaces that matcher, and
+#     `enabled = false` removes it; any other name adds a matcher;
+#   - [keys] entries are added on top of the chosen keymap.
+
+# Which built-in key bindings to start from: "emacs" or "vi".
+keymap = "emacs"
+
+# Also bind single keys, in the manner of a transient menu: p n (previous,
+# next), < > (first, last), [ ] (previous, next command), b f (page up,
+# down), / (filter), j (jump), a (select all), i (invert the selection),
+# u (unselect all), w (copy), 1 to 9 (that depth), h (help), q (cancel).
+# Where the keymap above binds the same key, the keymap wins.
+single_keys = true
+
+# Matchers with a depth up to this are shown when the picker opens. The
+# "more" and "less" keys raise and lower it while the picker is open.
+depth = 1
+
+# Quote what is inserted, where the shell needs it.
+quote = true
+
+# Letters used for jump labels, most convenient first.
+hint_chars = "asdfghjklqwertyuiopzxcvbnm"
+
+# How much history to search, in screen rows. 0 means all that is watched.
+rows = 0
+
+# Show the list of keys under the status line as soon as the picker opens.
+# The "help" key shows and hides it either way. It takes rows from the
+# bottom of the screen, so a full screen moves up by that much.
+help = false
+
+# Where to go after selecting a match: "down" to the next one, "up" to the
+# previous one, "follow" for whichever way you last moved, or "stay".
+select_moves = "down"
+
+# ---- matchers ---------------------------------------------------------------
+#
+#   name     shown in the status line for the current match
+#   pattern  a regular expression (Rust `regex` syntax), applied to one line
+#            at a time. A line is what the program printed up to a line
+#            break, however many rows of the screen it wrapped over. If the
+#            pattern has capture groups, each group that matched is a
+#            separate thing to pick; without groups, the whole match is.
+#   depth    1 for what you want most often; higher depths are shown on demand
+#   command  only look in the output of commands whose command line matches
+#   begin    only look at lines after one that matches this ...
+#   end      ... and before the next that matches this (or the end of the
+#            command's output). The begin and end lines are not searched.
+#
+# Where matches overlap, the lower depth wins, then a matcher with `command`,
+# then the longer match.
+
+[[matcher]]
+name = "git-status"
+depth = 1
+command = '^git\s+(status|st)\b'
+pattern = '^(?:\t| {8})(?:[a-z ]+:\s+)?(.+?)(?: -> (.+))?$'
+
+[[matcher]]
+name = "git-branch"
+depth = 1
+command = '^git\s+(status|st|branch|br)\b'
+pattern = '^(?:On branch |[* ] )(\S+)$'
+
+# Commit ids in the output of any git command.
+[[matcher]]
+name = "git-commit"
+depth = 1
+command = '^git\s'
+pattern = '\b[0-9a-f]{7,40}\b'
+
+[[matcher]]
+name = "ls"
+depth = 1
+command = '^g?ls(\s+[^-\s]\S*)*$'
+pattern = '\S+'
+
+[[matcher]]
+name = "url"
+depth = 1
+pattern = '''\bhttps?://[^\s<>"')\]]*[^\s<>"')\].,;:!?]'''
+
+# File-like strings: anything with a slash in it, dot files, and names with
+# an extension. The first group of the pattern only makes sure a match starts
+# at the beginning of a word.
+[[matcher]]
+name = "path"
+depth = 1
+pattern = '''(?x)
+  (?: ^ | [\s'"`(\[{<=:,] )
+  (
+      (?: ~ | \.\.? )? (?: / (?: \.\.? | [\w.@%+,=~-]* [\w@%+=~-] ) )+ /?    # /abs  ~/x  ./x  ../x
+    | [\w.@%+~-]* [\w@%+~-] (?: / (?: \.\.? | [\w.@%+,=~-]* [\w@%+=~-] ) )+ /?   # dir/file
+    | \. [A-Za-z_] [\w.@%+-]* [\w@%+-]                                      # .dotfile
+    | [\w@%+-] [\w.@%+-]* \. [A-Za-z] [A-Za-z0-9]{0,7} \b                   # name.ext
+  )
+'''
+
+# Long ids: checksums, full commit ids, UUIDs, API tokens.
+[[matcher]]
+name = "token"
+depth = 1
+pattern = '\b[A-Za-z0-9_-]{32,}\b'
+
+# Shorter hexadecimal ids, such as abbreviated commit ids, anywhere.
+[[matcher]]
+name = "hash"
+depth = 2
+pattern = '\b[0-9a-fA-F]{7,}\b'
+
+[[matcher]]
+name = "quoted"
+depth = 2
+pattern = '''"([^"]+)"|'([^']+)'|`([^`]+)`'''
+
+[[matcher]]
+name = "number"
+depth = 3
+pattern = '\b\d+(?:\.\d+)*\b'
+
+[[matcher]]
+name = "word"
+depth = 4
+pattern = '\S+'
+
+[[matcher]]
+name = "line"
+depth = 5
+pattern = '^\s*(\S.*?)\s*$'
+
+# ---- keys ---------------------------------------------------------------------
+#
+# Keys are written C-x (Control), M-x (Alt or Escape then the key), RET, TAB,
+# SPC, ESC, DEL, up, down, left, right, pgup, pgdn, home, end, or the
+# character itself. Actions:
+#
+#   next, prev          move to the next or previous match
+#   first, last         move to the first or last match
+#   page-up, page-down  scroll
+#   toggle              select or unselect the current match and move on
+#   clear               unselect everything
+#   select-all          select every match shown (at this depth, under the
+#                       filter) that is not selected yet
+#   invert              unselect those that are selected and select the rest
+#   prev-command        move to the last match of the nearest earlier command
+#   next-command        move to the first match of the nearest later command
+#   depth:N             show matchers up to depth N
+#   accept              insert the selected matches (or the current one);
+#                       while typing a filter, stop typing and keep it
+#   copy                copy them to the clipboard instead, on one line and
+#                       never quoted
+#   filter              type to narrow the matches (fuzzy)
+#   hint                show a label on each visible match; type it to jump there
+#   more, less          show matchers of a higher or lower depth
+#   cancel              leave without doing anything; with a filter, drop
+#                       the filter first
+#   help                show or hide the list of keys
+#   insert:TEXT         like accept, but insert TEXT with {} replaced by the
+#                       matches, for example "insert:$EDITOR {}"
+#
+# While typing a filter, keys that produce a character go to the filter.
+
+[keys]
