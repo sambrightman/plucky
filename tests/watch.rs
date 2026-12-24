@@ -390,3 +390,35 @@ fn dump_prints_the_history() {
     assert!(text.contains("--- command: \"echo one\""), "{text}");
     assert!(text.contains("exit: 0"), "{text}");
 }
+
+#[test]
+fn output_that_is_not_to_a_terminal_goes_where_it_was_sent() {
+    let script = format!("{PLUCKY} watch -- sh -c 'printf \"one\\ntwo\\n\"; exit 5' | sed 's/^/piped:/'; echo status=${{PIPESTATUS[0]}}");
+    let mut p = Pty::spawn(&["bash", "--norc", "--noprofile", "-c", &script], &[], 24, 80);
+    p.finish();
+    assert!(p.text().contains("piped:one\r\r\npiped:two\r\r\nstatus=5") || p.text().contains("piped:one\r\npiped:two\r\nstatus=5"), "{:?}", p.text());
+}
+
+#[test]
+fn the_terminal_is_not_left_non_blocking() {
+    // The watcher writes without blocking, through a description of its
+    // own: the one it shares with the shell that started it must not change.
+    let flag = "perl -e 'use Fcntl; print((fcntl(STDOUT, F_GETFL, 0) & O_NONBLOCK) ? \"non-blocking\" : \"blocking\", \"\\n\")'";
+    let script = format!("{flag}; {PLUCKY} watch -- {flag}; {PLUCKY} watch -- sh -c 'kill -9 $$'; {flag}");
+    let mut p = Pty::spawn(&sh(&script), &[], 24, 80);
+    p.finish();
+    assert_eq!(p.text().matches("blocking").count(), 3, "{:?}", p.text());
+    assert!(!p.text().contains("non-blocking"), "{:?}", p.text());
+}
+
+#[test]
+fn a_slow_terminal_still_gets_everything_after_the_program_has_gone() {
+    // More than the watcher holds back and more than a pseudo-terminal
+    // does, to a reader that only starts when the program has exited.
+    let mut p = Pty::spawn(&watched(&sh("head -c 100000 /dev/zero | tr '\\0' x; echo the-end")), &[], 24, 80);
+    std::thread::sleep(Duration::from_millis(600));
+    p.finish();
+    let text = p.text();
+    assert_eq!(text.matches('x').count(), 100000);
+    assert!(text.ends_with("the-end\r\n"), "{:?}", &text[text.len().saturating_sub(40)..]);
+}

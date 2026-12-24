@@ -176,19 +176,31 @@ Measured on an Apple M5, macOS, optimised build
 
 | | |
 |---|---|
-| Key press to echo | 4 µs direct, 14 µs watched (99th percentile 24 µs) |
-| `cat` of 256 MB, plain text, to a reader that discards it | 191 MB/s direct, 164 MB/s watched |
-| The same, coloured listing | 170 MB/s direct, 155 MB/s watched |
+| Key press to echo | 3 µs direct, 8 µs watched (99th percentile 28 µs) |
+| `cat` of 256 MB, plain text, to a reader that discards it | 177 MB/s direct, 166 MB/s watched |
+| The same, coloured listing | 165 MB/s direct, 152 MB/s watched |
 | Model alone, one core | 340–370 MB/s for text, 210 MB/s for wide characters |
 | Snapshot of 50,000 lines | 5 ms |
 | Picker open on 40,000 lines with 120,000 file-like strings | 60 ms |
 
 The throughput figures are the worst case: the reader does nothing with the
-bytes, so every cost of the extra hop shows. Most of that cost is the second
-pseudo-terminal itself (a watcher that keeps no model at all measured about
-175 MB/s here), which any tool of this kind pays, tmux included. A real
-terminal that parses and draws is slower than either figure, and then the
-watcher's work happens on another core while the terminal is the limit.
+bytes, so every cost of the extra hop shows. What is left is the second
+pseudo-terminal itself, which any tool of this kind pays, tmux included: a
+watcher that keeps no model at all is no faster. A real terminal that parses
+and draws is slower than either figure, and then it is the limit.
+
+Two things got it there, and three did not help (the `compare_variants`
+measurement is how to try another):
+
+- The copying loop never waits on the terminal while the command has output,
+  nor on the command while the terminal has room. Taking them in turn cost a
+  tenth of the throughput.
+- The model is not woken for every read, only when 64 KB has built up or the
+  picker asks for a snapshot. In ordinary use it does not run at all until
+  then.
+- A second thread for writing was much slower (one wake-up per read);
+  spinning in place of sleeping, and a lower priority for the model's
+  thread, made no difference that could be measured.
 
 ## Tests
 

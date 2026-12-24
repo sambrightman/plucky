@@ -10,7 +10,7 @@ use std::ffi::CString;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
@@ -18,6 +18,12 @@ use std::time::Duration;
 const CHUNK: usize = 64 * 1024;
 /// Bytes the model may be behind before output waits for it.
 const BACKLOG: usize = 16 << 20;
+/// Output the model is not woken for until there is this much of it.
+const BATCH: usize = 64 * 1024;
+/// Output read from the command and not yet taken by the terminal. Small, so
+/// that an interrupt takes effect at once: this much is still shown after
+/// the command has been stopped.
+const PENDING: usize = 128 * 1024;
 
 pub struct Options {
     pub cmd: Vec<String>,
@@ -34,8 +40,12 @@ enum Msg {
 
 /// What the model has still to take in, in order. Output is appended to the
 /// last item when that is output too, so the thread copying it only pays for
-/// a lock and a copy, and wakes the model only when the model is asleep.
+/// a lock and a copy. The model is left asleep until a batch has built up:
+/// in ordinary use it never runs until the picker asks for a snapshot, and
+/// in a flood it is woken a few thousand times a second, not for every read.
 struct Queue {
+    /// Buffers the model has finished with, to fill again.
+    spare: Mutex<Vec<Vec<u8>>>,
     items: Mutex<(Vec<Msg>, usize, bool)>,
     ready: Condvar,
     room: Condvar,
@@ -48,11 +58,13 @@ impl Queue {
         if let Some(Msg::Data(old)) = q.0.last_mut() {
             old.extend_from_slice(new);
         } else {
-            let mut v = Vec::with_capacity(new.len().max(CHUNK));
+            let mut v = self.spare.lock().unwrap().pop().unwrap_or_else(|| Vec::with_capacity(BATCH * 2));
             v.extend_from_slice(new);
             q.0.push(Msg::Data(v));
         }
-        self.wake(&mut q);
+        if q.1 >= BATCH {
+            self.wake(&mut q);
+        }
         // The model is far behind: wait for it, so that memory is bounded.
         while q.1 > BACKLOG {
             q = self.room.wait(q).unwrap();
@@ -87,6 +99,8 @@ impl Queue {
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
 static EXIT_STATUS: AtomicI32 = AtomicI32::new(-1);
 static FINISHED: AtomicBool = AtomicBool::new(false);
+/// Bytes read from the command that the terminal has not taken yet.
+static UNWRITTEN: AtomicUsize = AtomicUsize::new(0);
 static SAVED_TERMIOS: OnceLock<libc::termios> = OnceLock::new();
 static SOCKET_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -165,6 +179,95 @@ fn exec(cmd: &[String], login: bool) -> ! {
         let msg = b"plucky: cannot run the command\n";
         libc::write(2, msg.as_ptr() as *const libc::c_void, msg.len());
         libc::_exit(127);
+    }
+}
+
+/// Where to write the output. For a terminal, a description of our own that
+/// does not block: the flag must not reach the description this process
+/// shares with whatever started it. Anything else is written to as it is,
+/// and each write waits.
+fn output_fd() -> i32 {
+    unsafe {
+        let name = libc::ttyname(1);
+        if !name.is_null() {
+            let fd = libc::open(name, libc::O_WRONLY | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC);
+            if fd >= 0 {
+                return fd;
+            }
+        }
+    }
+    1
+}
+
+/// Copy the command's output to the terminal and to the model, until the
+/// command's end of the pseudo-terminal closes. False if the terminal went.
+///
+/// One loop reads and writes without waiting on either while the other can
+/// make progress: the command is read from while the terminal is busy, and
+/// the terminal written to while the command is quiet. Taking them in turn,
+/// each waiting, costs a tenth of the throughput; a thread for each costs
+/// more than that in waking one another.
+fn copy(master: i32, tty: i32, queue: &Queue) -> bool {
+    unsafe {
+        let fl = libc::fcntl(master, libc::F_GETFL);
+        libc::fcntl(master, libc::F_SETFL, fl | libc::O_NONBLOCK);
+    }
+    let mut chunk = vec![0u8; CHUNK];
+    let mut pending: Vec<u8> = Vec::with_capacity(PENDING + CHUNK);
+    let mut off = 0;
+    let mut eof = false;
+    loop {
+        let mut progressed = false;
+        if !eof && pending.len() - off < PENDING {
+            let n = unsafe { libc::read(master, chunk.as_mut_ptr() as *mut libc::c_void, CHUNK) };
+            if n > 0 {
+                let data = &chunk[..n as usize];
+                // Queued before it is shown: a snapshot asked for by someone
+                // who has seen this output must include it.
+                queue.push_data(data);
+                pending.extend_from_slice(data);
+                progressed = true;
+            } else {
+                let e = std::io::Error::last_os_error().raw_os_error();
+                if n == 0 || (e != Some(libc::EAGAIN) && e != Some(libc::EINTR)) {
+                    eof = true;
+                }
+            }
+        }
+        if off < pending.len() {
+            let n = unsafe { libc::write(tty, pending[off..].as_ptr() as *const libc::c_void, pending.len() - off) };
+            if n > 0 {
+                off += n as usize;
+                progressed = true;
+                if off == pending.len() {
+                    pending.clear();
+                    off = 0;
+                }
+            } else {
+                let e = std::io::Error::last_os_error().raw_os_error();
+                if e != Some(libc::EAGAIN) && e != Some(libc::EINTR) {
+                    UNWRITTEN.store(0, Ordering::SeqCst);
+                    return false;
+                }
+            }
+        }
+        UNWRITTEN.store(pending.len() - off, Ordering::Relaxed);
+        if eof && off == pending.len() {
+            return true;
+        }
+        if !progressed {
+            unsafe {
+                let mut r: libc::fd_set = std::mem::zeroed();
+                let mut w: libc::fd_set = std::mem::zeroed();
+                if !eof && pending.len() - off < PENDING {
+                    libc::FD_SET(master, &mut r);
+                }
+                if off < pending.len() {
+                    libc::FD_SET(tty, &mut w);
+                }
+                libc::select(master.max(tty) + 1, &mut r, &mut w, std::ptr::null_mut(), std::ptr::null_mut());
+            }
+        }
     }
 }
 
@@ -255,7 +358,7 @@ pub fn run(mut opts: Options) -> ! {
         }
     }
 
-    let queue = Arc::new(Queue { items: Mutex::new((Vec::new(), 0, false)), ready: Condvar::new(), room: Condvar::new() });
+    let queue = Arc::new(Queue { spare: Mutex::new(Vec::new()), items: Mutex::new((Vec::new(), 0, false)), ready: Condvar::new(), room: Condvar::new() });
 
     // The model.
     let history = opts.history;
@@ -286,23 +389,8 @@ pub fn run(mut opts: Options) -> ! {
     });
 
     // The command's output to the terminal.
-    let mut buf = vec![0u8; CHUNK];
-    loop {
-        let n = unsafe { libc::read(master, buf.as_mut_ptr() as *mut libc::c_void, CHUNK) };
-        if n <= 0 {
-            if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-                continue;
-            }
-            break;
-        }
-        let data = &buf[..n as usize];
-        // Queued before it is shown: a snapshot asked for by someone who has
-        // seen this output must include it.
-        queue.push_data(data);
-        if !write_all(1, data) {
-            unsafe { libc::kill(pid, libc::SIGHUP) };
-            break;
-        }
+    if !copy(master, output_fd(), &queue) {
+        unsafe { libc::kill(pid, libc::SIGHUP) };
     }
     // Nothing more to copy. The signal thread reports the exit status.
     for _ in 0..5000 {
@@ -320,7 +408,17 @@ fn model(queue: &Queue, rows: usize, cols: usize, history: usize) {
     loop {
         for msg in queue.take() {
             match msg {
-                Msg::Data(buf) => rec.feed(&buf),
+                Msg::Data(mut buf) => {
+                    rec.feed(&buf);
+                    // Kept to be filled again, unless a flood made it huge.
+                    if buf.capacity() <= 1 << 20 {
+                        buf.clear();
+                        let mut spare = queue.spare.lock().unwrap();
+                        if spare.len() < 2 {
+                            spare.push(buf);
+                        }
+                    }
+                }
                 Msg::Resize(rows, cols) => rec.term.resize(rows, cols),
                 Msg::Snapshot(max, reply) => {
                     let snap = rec.term.snapshot(max);
@@ -375,9 +473,16 @@ fn signals(pipe: i32, master: i32, pid: i32, queue: &Queue) {
                         128 + libc::WTERMSIG(status)
                     };
                     EXIT_STATUS.store(code, Ordering::SeqCst);
-                    // Let the copying thread pass on what is left, then leave
-                    // even if something still holds the terminal open.
+                    // Let the copying thread read what is left and the terminal
+                    // take it, then leave even if something still holds the
+                    // pseudo-terminal open or the terminal takes nothing.
                     std::thread::sleep(Duration::from_millis(100));
+                    for _ in 0..2000 {
+                        if UNWRITTEN.load(Ordering::SeqCst) == 0 {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                     finish(code);
                 }
             }

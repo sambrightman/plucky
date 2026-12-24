@@ -210,3 +210,53 @@ fn snapshot_time() {
     println!("snapshot limited to 2,000 rows ({} lines): {:.1} ms", snap.lines.len(), start.elapsed().as_secs_f64() * 1e3);
     assert!(times[10] < Duration::from_secs(2));
 }
+
+/// Variants of the watcher side by side, interleaved so that drift in the
+/// machine's load affects them all alike. `PLUCKY_VARIANTS` is a list like
+/// `name:VAR=1,other:VAR=1+VAR2=1`; each is run with those variables set.
+#[test]
+#[ignore]
+fn compare_variants() {
+    let dir = scratch("perf-compare");
+    let spec = std::env::var("PLUCKY_VARIANTS").unwrap_or_default();
+    let mut variants: Vec<(String, Vec<(String, String)>)> = vec![("direct".into(), vec![]), ("watched".into(), vec![])];
+    for v in spec.split(',').filter(|v| !v.is_empty()) {
+        let (name, vars) = v.split_once(':').unwrap();
+        let vars = vars.split('+').map(|kv| kv.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).unwrap()).collect();
+        variants.push((name.to_string(), vars));
+    }
+    let rounds: usize = std::env::var("PLUCKY_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(7);
+    for (name, data) in [("plain text", plain(256 << 20)), ("coloured listing", coloured(256 << 20))] {
+        let file = dir.join("data");
+        std::fs::write(&file, &data).unwrap();
+        let f = file.to_str().unwrap();
+        let mut times: Vec<Vec<f64>> = vec![Vec::new(); variants.len()];
+        for _ in 0..rounds {
+            for (i, (vname, vars)) in variants.iter().enumerate() {
+                let env: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                let cmd: Vec<&str> = if vname == "direct" { vec!["cat", f] } else { vec![PLUCKY, "watch", "--", "cat", f] };
+                let mut p = Pty::spawn(&cmd, &env, 50, 200);
+                let start = Instant::now();
+                loop {
+                    match p.read_some(1000) {
+                        None => break,
+                        Some(n) => {
+                            p.out.clear();
+                            if n == 0 && p.try_wait().is_some() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                times[i].push(start.elapsed().as_secs_f64());
+                p.finish();
+            }
+        }
+        println!("\n{name}, 256 MB, {rounds} rounds (MB/s):");
+        for (i, (vname, _)) in variants.iter().enumerate() {
+            let mut t = times[i].clone();
+            t.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            println!("  {vname:<14} best {:>5.0}   median {:>5.0}   worst {:>5.0}", 256.0 / t[0], 256.0 / t[t.len() / 2], 256.0 / t[t.len() - 1]);
+        }
+    }
+}
