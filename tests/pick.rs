@@ -49,7 +49,7 @@ Untracked files:
 ";
 
 fn texts(snap: &Snapshot, cfg: &Config, depth: u32) -> Vec<(String, String)> {
-    resolve(&find_all(snap, &cfg.matchers), depth).into_iter().map(|m| (cfg.matchers[m.matcher].name.clone(), m.text)).collect()
+    resolve(&find_all(snap, cfg), depth).into_iter().map(|m| (cfg.matchers[m.matcher].name.clone(), m.text)).collect()
 }
 
 fn named<'a>(found: &'a [(String, String)], name: &str) -> Vec<&'a str> {
@@ -181,7 +181,7 @@ fn a_region_with_only_an_end_or_only_a_beginning() {
 fn positions_are_in_characters() {
     let snap = Session::new(40, 100).command("true", "日本語 été src/a.rs\n").prompt();
     let cfg = config("");
-    let m = resolve(&find_all(&snap, &cfg.matchers), 1).into_iter().find(|m| m.text == "src/a.rs").unwrap();
+    let m = resolve(&find_all(&snap, &cfg), 1).into_iter().find(|m| m.text == "src/a.rs").unwrap();
     assert_eq!((m.start, m.end), (8, 16));
 }
 
@@ -267,11 +267,84 @@ fn a_user_file_changes_only_what_it_names() {
 }
 
 #[test]
+fn the_advice_git_prints_is_not_offered() {
+    let status = "On branch master\nChanges not staged for commit:\n  (use \"git add/rm <file>...\" to update what will be committed)\n\tdeleted:    add/rm\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n";
+    let snap = Session::new(24, 100)
+        .command("git status", status)
+        .command("git status", "nothing to commit (create/copy files and use \"git add\" to track)\n")
+        .command("echo", "yes and/or no, see docs/and/or\n")
+        .prompt();
+    let cfg = config("");
+    let found = |depth: u32| -> Vec<String> { resolve(&find_all(&snap, &cfg), depth).into_iter().map(|m| m.text).collect() };
+    // Only git's own words go: the same text elsewhere, and a file of that name, stay.
+    // A sentence worded differently around them is still known.
+    let reworded = Session::new(8, 100).command("git status", "nothing added (try \"git add\" and/or \"git commit --all\")\n").prompt();
+    assert!(resolve(&find_all(&reworded, &cfg), 1).is_empty());
+    assert_eq!(found(1), ["master", "add/rm", "and/or", "docs/and/or"]);
+    let deep = found(5);
+    assert!(!deep.iter().any(|t| t == "create/copy"), "not by a deeper matcher either: {deep:?}");
+    assert!(deep.iter().any(|t| t == "git add"), "what is beside it is still offered");
+    // Overlaps aside, a match that contains ignored text is still found.
+    assert!(find_all(&snap, &cfg).iter().any(|m| m.text.starts_with("no changes added to commit")), "and so is the whole line");
+}
+
+#[test]
+fn a_key_switches_the_ignores_off_and_on() {
+    let snap = Session::new(12, 100)
+        .command("git status", "\tmodified:   src/a.rs\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n")
+        .prompt();
+    let mut p = Picker::new(snap, config(""), 100, 12);
+    let texts = |p: &Picker| -> Vec<String> { p.matches().iter().map(|m| m.text.clone()).collect() };
+    assert_eq!(texts(&p), ["src/a.rs"]);
+    assert!(!p.render().contains("ignores off"));
+    press(&mut p, &[Key::Char(' '), Key::Char('x')]);
+    assert_eq!(texts(&p), ["src/a.rs", "and/or"]);
+    assert!(p.render().contains("ignores off"));
+    assert_eq!(p.current().unwrap().text, "src/a.rs", "the place is kept");
+    // More depth while they are off is searched without them too.
+    press(&mut p, &[Key::Char('4')]);
+    assert!(texts(&p).contains(&"and/or".to_string()));
+    press(&mut p, &[Key::Char('1'), Key::Char('x')]);
+    assert_eq!(texts(&p), ["src/a.rs"]);
+    assert_eq!(press(&mut p, &[Key::Enter]), Outcome::Insert("src/a.rs".into()), "and so is the selection");
+}
+
+#[test]
+fn the_users_ignores_are_added_to_the_built_in_ones() {
+    let snap = Session::new(12, 100)
+        .command("git status", "no changes added to commit (use \"git add\" and/or \"git commit -a\")\n")
+        .command("make", "read/write error in src/io.rs, N/A\n")
+        .command("echo", "N/A\n")
+        .prompt();
+    let found = |cfg: &Config| -> Vec<String> { resolve(&find_all(&snap, cfg), 1).into_iter().map(|m| m.text).collect() };
+    assert_eq!(found(&config("")), ["read/write", "src/io.rs", "N/A", "N/A"]);
+    let more =
+        "[[ignore]]\nname = \"prose\"\npattern = '\\b(?:read/write|and/or)\\b'\n[[ignore]]\nname = \"make-na\"\ncommand = '^make'\npattern = 'N/A'\n";
+    assert_eq!(found(&config(more)), ["src/io.rs", "N/A"], "ours still apply, and one may be for a command only");
+    // One of ours can be switched off or changed by name; `defaults = false` drops them all.
+    assert!(found(&config("[[ignore]]\nname = \"git-advice\"\nenabled = false")).contains(&"and/or".to_string()));
+    assert!(found(&config("[[ignore]]\nname = \"git-advice\"\npattern = 'nothing'")).contains(&"and/or".to_string()));
+    assert!(config("defaults = false\n[[matcher]]\nname = \"w\"\npattern = '\\S+'").ignores.is_empty());
+}
+
+#[test]
+fn a_user_matcher_of_a_built_in_name_changes_only_the_fields_it_gives() {
+    let cfg = config("[[matcher]]\nname = \"hash\"\ndepth = 1\n[[matcher]]\nname = \"ls\"\ncommand = ''");
+    let get = |name: &str| cfg.matchers.iter().find(|m| m.name == name).unwrap();
+    let built_in = Config::load(None).unwrap();
+    let theirs = built_in.matchers.iter().find(|m| m.name == "hash").unwrap().pattern.as_str().to_string();
+    assert_eq!((get("hash").depth, get("hash").pattern.as_str()), (1, theirs.as_str()));
+    assert!(get("ls").command.is_none(), "an empty string takes a field away");
+}
+
+#[test]
 fn mistakes_in_the_user_file_are_reported() {
     for (text, part) in [
         ("keymap = \"wordstar\"", "keymap"),
         ("[[matcher]]\nname = \"x\"\npattern = '('", "matcher x"),
         ("[[matcher]]\nname = \"x\"", "no pattern"),
+        ("[[ignore]]\nname = \"x\"\npattern = '('", "ignore x"),
+        ("[[ignore]]\nname = \"x\"", "no pattern"),
         ("[keys]\n\"C-xx\" = \"next\"", "not a key"),
         ("[keys]\n\"x\" = \"explode\"", "not an action"),
         ("colour = true", "colour"),
@@ -450,10 +523,10 @@ fn copy_is_on_one_line_and_never_quoted() {
 
 #[test]
 fn the_keymaps_have_their_own_keys_for_every_action() {
-    for (keymap, keys) in [("emacs", ["M-a", "M-i", "M-p", "M-n", "M-3"]), ("vi", ["a", "~", "{", "}", "3"])] {
+    for (keymap, keys) in [("emacs", ["M-a", "M-i", "M-p", "M-n", "M-3", "M-o"]), ("vi", ["a", "~", "{", "}", "3", "x"])] {
         let cfg = config(&format!("keymap = \"{keymap}\"\nsingle_keys = false"));
         let got: Vec<&Action> = keys.iter().map(|k| cfg.action(Key::parse(k).unwrap()).unwrap()).collect();
-        assert_eq!(got, [&Action::SelectAll, &Action::Invert, &Action::PrevCommand, &Action::NextCommand, &Action::Depth(3)]);
+        assert_eq!(got, [&Action::SelectAll, &Action::Invert, &Action::PrevCommand, &Action::NextCommand, &Action::Depth(3), &Action::Ignores]);
     }
 }
 
@@ -672,7 +745,7 @@ fn the_help_key_shows_and_hides_the_keys() {
             " p/n move  TAB select  RET insert  w copy  / filter  j jump",
             " +/- more/less  b/f page  </> first/last  [/] command",
             " 1-5 depth  a select all  i invert  u unselect all",
-            " ? hide this  q cancel",
+            " x show ignored  ? hide this  q cancel",
         ]
     );
     press(&mut p, &[Key::Char('?')]);
@@ -680,7 +753,7 @@ fn the_help_key_shows_and_hides_the_keys() {
     assert!(screen[11].starts_with(" 4/4 path │ ") && screen[11].ends_with("? keys  q cancel"), "{:?}", screen[11]);
     assert_eq!(&screen[7..11], ["", "", "", ""], "the rows of the list are cleared");
     press(&mut p, &[Key::Char('h')]);
-    assert_eq!(drawn(&p, 12, 60)[11], " ? hide this  q cancel", "h is the help key too");
+    assert_eq!(drawn(&p, 12, 60)[11], " x show ignored  ? hide this  q cancel", "h is the help key too");
 }
 
 #[test]

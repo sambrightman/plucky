@@ -1,7 +1,8 @@
 //! Applying matchers to a snapshot.
 
-use crate::config::Matcher;
+use crate::config::Config;
 use crate::term::Snapshot;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Match {
@@ -18,15 +19,17 @@ pub struct Match {
 }
 
 /// Everything every matcher finds, overlaps and all.
-pub fn find_all(snap: &Snapshot, matchers: &[Matcher]) -> Vec<Match> {
-    find_depths(snap, matchers, 0, u32::MAX)
+pub fn find_all(snap: &Snapshot, config: &Config) -> Vec<Match> {
+    find_depths(snap, config, 0, u32::MAX, true)
 }
 
 /// The same for the matchers of a depth above `above` and up to `upto`: the
-/// picker only runs the higher depths when they are asked for.
-pub fn find_depths(snap: &Snapshot, matchers: &[Matcher], above: u32, upto: u32) -> Vec<Match> {
+/// picker only runs the higher depths when they are asked for. Without
+/// `ignores`, what the configuration says to ignore is offered too.
+pub fn find_depths(snap: &Snapshot, config: &Config, above: u32, upto: u32, ignores: bool) -> Vec<Match> {
+    let ignored = if ignores { ignored(snap, config) } else { HashMap::new() };
     let mut out = Vec::new();
-    for (mi, m) in matchers.iter().enumerate() {
+    for (mi, m) in config.matchers.iter().enumerate() {
         if m.depth <= above || m.depth > upto {
             continue;
         }
@@ -52,10 +55,12 @@ pub fn find_depths(snap: &Snapshot, matchers: &[Matcher], above: u32, upto: u32)
                     inside = false;
                     continue;
                 }
+                let spans = ignored.get(&li);
                 let ascii = line.is_ascii();
                 let chars = |byte: usize| if ascii { byte } else { line[..byte].chars().count() };
                 let mut add = |s: usize, e: usize| {
-                    if e > s {
+                    // Nothing that lies wholly inside ignored text is offered.
+                    if e > s && !spans.is_some_and(|spans| spans.iter().any(|&(a, b)| a <= s && e <= b)) {
                         out.push(Match {
                             line: li,
                             start: chars(s),
@@ -82,6 +87,37 @@ pub fn find_depths(snap: &Snapshot, matchers: &[Matcher], above: u32, upto: u32)
         }
     }
     out
+}
+
+/// The stretches of each line, in bytes, that the configuration says to
+/// ignore. Only lines that have any are in the map.
+fn ignored(snap: &Snapshot, config: &Config) -> HashMap<usize, Vec<(usize, usize)>> {
+    let mut map: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    for ig in &config.ignores {
+        let scopes: Vec<(usize, usize)> = match &ig.command {
+            Some(re) => {
+                snap.commands.iter().filter(|c| re.is_match(&c.text)).map(|c| (c.output.min(snap.lines.len()), c.end.min(snap.lines.len()))).collect()
+            }
+            None => vec![(0, snap.lines.len())],
+        };
+        for (from, to) in scopes {
+            for li in from..to {
+                let line = &snap.lines[li];
+                if ig.pattern.captures_len() == 1 {
+                    for f in ig.pattern.find_iter(line) {
+                        map.entry(li).or_default().push((f.start(), f.end()));
+                    }
+                } else {
+                    for caps in ig.pattern.captures_iter(line) {
+                        for g in caps.iter().skip(1).flatten() {
+                            map.entry(li).or_default().push((g.start(), g.end()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    map
 }
 
 /// The matches to show at a depth: those of matchers up to that depth, with

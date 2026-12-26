@@ -4,8 +4,9 @@
 # to ~/.config/plucky/config.toml (or the file named by $PLUCKY_CONFIG):
 #
 #   - a top-level setting replaces the one here;
-#   - a [[matcher]] with a name used here replaces that matcher, and
-#     `enabled = false` removes it; any other name adds a matcher;
+#   - a [[matcher]] or [[ignore]] with a name used here changes that one: what you give
+#     replaces that much of it (an empty string removes `command`, `begin` or
+#     `end`), and `enabled = false` removes it; any other name adds one to ours;
 #   - [keys] entries are added on top of the chosen keymap.
 
 # Which built-in key bindings to start from: "emacs" or "vi".
@@ -134,6 +135,30 @@ pattern = '\S+'
 name = "line"
 depth = 5
 pattern = '^\s*(\S.*?)\s*$'
+
+# ---- ignores ------------------------------------------------------------------
+#
+# Text that no matcher should offer, however much it looks like something.
+#
+#   name     to change or switch off one of these from your own file
+#   pattern  a regular expression, applied to one line at a time. What it
+#            finds is ignored, or, if it has capture groups, what each group
+#            that matched finds. A match of a matcher is dropped when it lies
+#            wholly inside ignored text; one that only overlaps it, or
+#            contains it (a whole line, say), is kept.
+#   command  only in the output of commands whose command line matches
+#
+# The `ignores` action (x, M-o) switches all of this off and on in the picker.
+
+# The advice git prints with its status: as little of each sentence as says
+# which it is, so that a change of wording elsewhere in it does no harm.
+[[ignore]]
+name = "git-advice"
+pattern = '''(?x)
+    "git\ add"\ (and/or)\ "git
+  | git\ (add/rm)\ <file>
+  | \b (create/copy)\ files
+'''
 
 # ---- keys ---------------------------------------------------------------------
 #

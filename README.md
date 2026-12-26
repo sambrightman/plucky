@@ -107,6 +107,7 @@ change it.
 | `/` | `C-s` | `/` | Filter: type to narrow the matches (fuzzy; exact case if you type a capital) |
 | `j` | `C-j` | `f` | Jump: a letter appears on each visible match; type it |
 | `1`–`9` | `+` `-`, `M-1`–`M-9` | `+` `-`, `1`–`9` | Show more or fewer kinds of match; a digit goes to that depth |
+| `x` | `M-o` | `x` | Offer what the ignores leave out, or stop again |
 | `h` | `?` | `?` | Show or hide the list of keys |
 | `q` | `C-g`, `ESC` | `q`, `ESC` | Cancel (the first press only drops a filter) |
 
@@ -144,13 +145,27 @@ end = '^test result'
 pattern = '^\s+(\S+)$'          # the capture group is what gets picked
 
 [[matcher]]
-name = "hash"                   # a built-in one, by name: replace it,
+name = "hash"                   # a built-in one, by name: change what you
+depth = 1                       # give and keep the rest,
+
+[[matcher]]
+name = "number"
 enabled = false                 # or switch it off
+
+[[ignore]]
+name = "prose"                  # never offer these, on top of the built-in
+pattern = '\b(?:and/or|n/a)\b'  # ignores
 ```
 
 - **Depths.** Each matcher has a depth. The picker opens showing depths up to
   `depth`, and `+` and `-` change that while it is open. Give depth 1 to what
   you pick most often.
+- **Ignores.** An `[[ignore]]` names text that no matcher should offer: what
+  its pattern finds, or what the pattern's groups find. Yours are added to
+  the built-in ones, which so far are only the advice git prints with its
+  status (`and/or`, `add/rm`, `create/copy`), known by a few words either
+  side. The same words anywhere else are still offered, and `x` in the picker
+  switches the ignores off and on.
 - **Lines.** A pattern sees one line at a time, where a line is what the
   program printed up to a line break, however many screen rows it wrapped
   over. So a long path that wrapped is still one match.

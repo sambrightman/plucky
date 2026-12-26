@@ -22,6 +22,8 @@ struct Raw {
     #[serde(default)]
     matcher: Vec<RawMatcher>,
     #[serde(default)]
+    ignore: Vec<RawIgnore>,
+    #[serde(default)]
     keys: BTreeMap<String, String>,
 }
 
@@ -37,6 +39,15 @@ struct RawMatcher {
     enabled: Option<bool>,
 }
 
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct RawIgnore {
+    name: String,
+    pattern: Option<String>,
+    command: Option<String>,
+    enabled: Option<bool>,
+}
+
 pub struct Matcher {
     pub name: String,
     pub depth: u32,
@@ -44,6 +55,14 @@ pub struct Matcher {
     pub command: Option<Regex>,
     pub begin: Option<Regex>,
     pub end: Option<Regex>,
+}
+
+/// Text that no matcher offers: what the pattern finds, or what its groups
+/// do, in the output of the commands `command` matches or anywhere.
+pub struct Ignore {
+    pub name: String,
+    pub pattern: Regex,
+    pub command: Option<Regex>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -144,6 +163,7 @@ pub enum Action {
     Help,
     SelectAll,
     Invert,
+    Ignores,
     PrevCommand,
     NextCommand,
     Depth(u32),
@@ -161,6 +181,7 @@ impl Action {
         Some(match s {
             "select-all" => Action::SelectAll,
             "invert" => Action::Invert,
+            "ignores" => Action::Ignores,
             "prev-command" => Action::PrevCommand,
             "next-command" => Action::NextCommand,
             "next" => Action::Next,
@@ -213,6 +234,7 @@ const EMACS: &[(&str, &str)] = &[
     ("?", "help"),
     ("M-a", "select-all"),
     ("M-i", "invert"),
+    ("M-o", "ignores"),
     ("M-p", "prev-command"),
     ("M-n", "next-command"),
     ("M-1", "depth:1"),
@@ -256,6 +278,7 @@ const VI: &[(&str, &str)] = &[
     ("?", "help"),
     ("a", "select-all"),
     ("~", "invert"),
+    ("x", "ignores"),
     ("{", "prev-command"),
     ("}", "next-command"),
     ("1", "depth:1"),
@@ -285,6 +308,7 @@ const SINGLE: &[(&str, &str)] = &[
     ("u", "clear"),
     ("a", "select-all"),
     ("i", "invert"),
+    ("x", "ignores"),
     ("[", "prev-command"),
     ("]", "next-command"),
     ("h", "help"),
@@ -318,6 +342,7 @@ pub struct Config {
     pub hint_chars: Vec<char>,
     pub rows: usize,
     pub matchers: Vec<Matcher>,
+    pub ignores: Vec<Ignore>,
     /// In order of precedence for display: the user's keys first.
     pub keys: Vec<(Key, Action)>,
 }
@@ -360,8 +385,17 @@ impl Config {
 
         let mut raw: Vec<RawMatcher> = if user.defaults == Some(false) { Vec::new() } else { base.matcher };
         for m in user.matcher {
+            // What the user gives for a matcher of ours replaces that much
+            // of it, and the rest stays.
             match raw.iter_mut().find(|r| r.name == m.name) {
-                Some(slot) => *slot = m,
+                Some(slot) => {
+                    slot.pattern = m.pattern.or(slot.pattern.take());
+                    slot.depth = m.depth.or(slot.depth);
+                    slot.command = m.command.or(slot.command.take());
+                    slot.begin = m.begin.or(slot.begin.take());
+                    slot.end = m.end.or(slot.end.take());
+                    slot.enabled = m.enabled.or(slot.enabled);
+                }
                 None => raw.push(m),
             }
         }
@@ -372,6 +406,8 @@ impl Config {
             }
             let compile = |what: &str, src: &Option<String>| -> Result<Option<Regex>, String> {
                 match src {
+                    // Empty takes away what a built-in matcher had.
+                    Some(s) if s.is_empty() => Ok(None),
                     Some(s) => Regex::new(s).map(Some).map_err(|e| format!("matcher {}: {what}: {e}", m.name)),
                     None => Ok(None),
                 }
@@ -385,6 +421,35 @@ impl Config {
                 end: compile("end", &m.end)?,
                 name: m.name,
             });
+        }
+
+        // The same for what to ignore: the user's are added to ours, and one
+        // of the same name changes ours.
+        let mut raw: Vec<RawIgnore> = if user.defaults == Some(false) { Vec::new() } else { base.ignore };
+        for i in user.ignore {
+            match raw.iter_mut().find(|r| r.name == i.name) {
+                Some(slot) => {
+                    slot.pattern = i.pattern.or(slot.pattern.take());
+                    slot.command = i.command.or(slot.command.take());
+                    slot.enabled = i.enabled.or(slot.enabled);
+                }
+                None => raw.push(i),
+            }
+        }
+        let mut ignores = Vec::new();
+        for i in raw {
+            if i.enabled == Some(false) {
+                continue;
+            }
+            let compile = |what: &str, src: &Option<String>| -> Result<Option<Regex>, String> {
+                match src {
+                    Some(s) if s.is_empty() => Ok(None),
+                    Some(s) => Regex::new(s).map(Some).map_err(|e| format!("ignore {}: {what}: {e}", i.name)),
+                    None => Ok(None),
+                }
+            };
+            let pattern = compile("pattern", &i.pattern)?.ok_or_else(|| format!("ignore {}: no pattern", i.name))?;
+            ignores.push(Ignore { pattern, command: compile("command", &i.command)?, name: i.name });
         }
 
         let keymap = user.keymap.or(base.keymap).unwrap_or_else(|| "emacs".into());
@@ -422,6 +487,7 @@ impl Config {
             hint_chars: user.hint_chars.or(base.hint_chars).unwrap_or_default().chars().collect(),
             rows: user.rows.or(base.rows).unwrap_or(0),
             matchers,
+            ignores,
             keys,
         })
     }

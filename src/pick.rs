@@ -46,6 +46,8 @@ pub struct Picker {
     /// What the matchers up to depth `searched` found.
     all: Vec<Match>,
     searched: u32,
+    /// Whether what the configuration says to ignore is left out.
+    ignores: bool,
     matches: Vec<Match>,
     cur: usize,
     /// In the order they were selected.
@@ -130,6 +132,7 @@ impl Picker {
             line_row,
             all: Vec::new(),
             searched: 0,
+            ignores: true,
             matches: Vec::new(),
             cur: 0,
             selected: Vec::new(),
@@ -166,7 +169,7 @@ impl Picker {
 
     fn compute(&mut self) -> Vec<Match> {
         if self.depth > self.searched {
-            self.all.extend(find_depths(&self.snap, &self.config.matchers, self.searched, self.depth));
+            self.all.extend(find_depths(&self.snap, &self.config, self.searched, self.depth, self.ignores));
             self.searched = self.depth;
         }
         let mut m = resolve(&self.all, self.depth);
@@ -350,6 +353,13 @@ impl Picker {
                     }
                 }
             }
+            Action::Ignores => {
+                // Everything is searched again; what is selected stays.
+                self.ignores = !self.ignores;
+                self.all.clear();
+                self.searched = 0;
+                self.refresh();
+            }
             Action::Invert => {
                 let (was, rest): (Vec<Match>, Vec<Match>) = self.matches.iter().cloned().partition(|m| self.is_selected(m));
                 self.selected.retain(|s| !was.iter().any(|m| same(s, m)));
@@ -432,6 +442,9 @@ impl Picker {
             s.push_str(&format!("{}/{} {} ", self.cur + 1, self.matches.len(), self.config.matchers[m.matcher].name));
         }
         s.push_str(&format!("│ depth {}/{} ", self.depth, self.config.max_depth()));
+        if !self.ignores && !self.config.ignores.is_empty() {
+            s.push_str("│ ignores off ");
+        }
         if !self.selected.is_empty() {
             s.push_str(&format!("│ {} selected ", self.selected.len()));
         }
@@ -536,6 +549,7 @@ impl Picker {
             (Action::SelectAll, "select all"),
             (Action::Invert, "invert"),
             (Action::Clear, "unselect all"),
+            (Action::Ignores, if self.ignores { "show ignored" } else { "hide ignored" }),
             (Action::Help, "hide this"),
             (Action::Cancel, "cancel"),
         ] {

@@ -86,7 +86,7 @@ fn main() {
             let snap = watch::fetch(&socket(), rows).unwrap_or_else(|e| fail(e));
             if sub == "matches" {
                 // What the picker would offer, for trying matchers out.
-                let all = plucky::matcher::find_all(&snap, &config.matchers);
+                let all = plucky::matcher::find_all(&snap, &config);
                 for m in plucky::matcher::resolve(&all, depth.unwrap_or(config.depth)) {
                     println!("{}\t{}\t{}", m.depth, config.matchers[m.matcher].name, m.text);
                 }
