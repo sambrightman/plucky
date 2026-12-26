@@ -230,7 +230,9 @@ fn matches_lists_what_would_be_offered() {
 #[test]
 fn it_opens_quickly_on_a_long_history() {
     let mut s = shell("speed", &[]);
-    s.run("awk 'BEGIN { for (i = 1; i <= 40000; i++) printf \"src/dir_%d/file_%d.rs:10: warning: something about /usr/lib/thing_%d.so\\n\", i, i, i }'");
+    s.run(
+        "awk 'BEGIN { for (i = 1; i <= 40000; i++) printf \"src/dir_%d/file_%d.rs:10: warning: something about /usr/lib/thing_%d.so\\n\", i, i, i }'",
+    );
     let start = Instant::now();
     s.pty.clear();
     s.pty.send(OPEN);

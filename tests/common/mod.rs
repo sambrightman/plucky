@@ -212,12 +212,8 @@ impl Shell {
         let home = dir.to_str().unwrap().to_string();
         let mut vars = vec![("HOME", home.as_str()), ("PS1", "ready$ "), ("HISTFILE", "/dev/null")];
         vars.extend_from_slice(env);
-        let mut pty = Pty::spawn(
-            &[PLUCKY, "watch", "--socket", socket.to_str().unwrap(), "--", "bash", "--norc", "--noprofile", "-i"],
-            &vars,
-            rows,
-            cols,
-        );
+        let mut pty =
+            Pty::spawn(&[PLUCKY, "watch", "--socket", socket.to_str().unwrap(), "--", "bash", "--norc", "--noprofile", "-i"], &vars, rows, cols);
         pty.expect("ready$ ");
         let mut sh = Shell { pty, socket, dir, count: 0 };
         sh.run(&format!("cd {home}; eval \"$({PLUCKY} init bash)\""));
@@ -234,10 +230,10 @@ impl Shell {
         let start = Instant::now();
         loop {
             let text = self.pty.text();
-            if let Some(i) = text.find('\n') {
-                if text[i..].contains("ready$ ") {
-                    break;
-                }
+            if let Some(i) = text.find('\n')
+                && text[i..].contains("ready$ ")
+            {
+                break;
             }
             assert!(self.pty.read_some(50).is_some(), "the shell exited: {text:?}");
             assert!(start.elapsed() < Duration::from_secs(20), "no prompt after {cmd:?}: {text:?}");

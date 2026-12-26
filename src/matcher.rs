@@ -32,12 +32,9 @@ pub fn find_depths(snap: &Snapshot, matchers: &[Matcher], above: u32, upto: u32)
         }
         // Where to look: the output of matching commands, or everywhere.
         let scopes: Vec<(usize, usize)> = match &m.command {
-            Some(re) => snap
-                .commands
-                .iter()
-                .filter(|c| re.is_match(&c.text))
-                .map(|c| (c.output.min(snap.lines.len()), c.end.min(snap.lines.len())))
-                .collect(),
+            Some(re) => {
+                snap.commands.iter().filter(|c| re.is_match(&c.text)).map(|c| (c.output.min(snap.lines.len()), c.end.min(snap.lines.len()))).collect()
+            }
             None => vec![(0, snap.lines.len())],
         };
         for (from, to) in scopes {

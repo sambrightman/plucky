@@ -40,10 +40,7 @@ fi
 "#;
 
 pub fn bash() -> String {
-    let exe = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.to_str().map(str::to_string))
-        .unwrap_or_else(|| "plucky".into());
+    let exe = std::env::current_exe().ok().and_then(|p| p.to_str().map(str::to_string)).unwrap_or_else(|| "plucky".into());
     BASH.replace("@PLUCKY@", &shell_quote(&exe))
 }
 
@@ -63,4 +60,3 @@ pub fn shell_quote(s: &str) -> String {
     }
     format!("{head}'{}'", rest.replace('\'', "'\\''"))
 }
-

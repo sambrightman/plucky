@@ -1,5 +1,7 @@
 # plucky
 
+[![CI](https://github.com/sambrightman/plucky/actions/workflows/ci.yml/badge.svg)](https://github.com/sambrightman/plucky/actions/workflows/ci.yml)
+
 <img src="assets/logo.png" alt="A plucky chick in a red scarf, braving the breeze" width="200" align="right">
 
 Pick strings out of what the terminal has already shown, from the keyboard,
@@ -44,7 +46,14 @@ it keeps the output itself.
 
 ## Setting up
 
-Build with `cargo build --release`; the binary is `target/release/plucky`.
+Install with cargo, which puts `plucky` in `~/.cargo/bin`:
+
+```
+cargo install --git https://github.com/sambrightman/plucky
+```
+
+or build a checkout with `cargo build --release`; the binary is then
+`target/release/plucky`.
 
 To try it in one terminal without changing anything:
 
@@ -236,3 +245,10 @@ there this follows xterm, and the test file says where.
   stay whole, so matching is unaffected.
 - `vte` 0.15.0 drops the character that follows one split across two reads.
   The watcher never gives it a split character; see `Watcher::feed`.
+
+## Licence
+
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or
+the [MIT licence](LICENSE-MIT), at your option. Unless you say otherwise, any
+contribution you submit for inclusion is licensed the same way, with no
+further terms.

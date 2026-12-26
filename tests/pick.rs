@@ -3,7 +3,7 @@
 use plucky::config::{Action, Config, Key};
 use plucky::matcher::{find_all, fuzzy, resolve};
 use plucky::pick::{Outcome, Picker, decode_keys};
-use plucky::term::{Watcher, Snapshot};
+use plucky::term::{Snapshot, Watcher};
 
 fn config(user: &str) -> Config {
     Config::load(Some(user)).unwrap()
@@ -49,10 +49,7 @@ Untracked files:
 ";
 
 fn texts(snap: &Snapshot, cfg: &Config, depth: u32) -> Vec<(String, String)> {
-    resolve(&find_all(snap, &cfg.matchers), depth)
-        .into_iter()
-        .map(|m| (cfg.matchers[m.matcher].name.clone(), m.text))
-        .collect()
+    resolve(&find_all(snap, &cfg.matchers), depth).into_iter().map(|m| (cfg.matchers[m.matcher].name.clone(), m.text)).collect()
 }
 
 fn named<'a>(found: &'a [(String, String)], name: &str) -> Vec<&'a str> {
@@ -315,9 +312,7 @@ fn an_unfinished_key_waits_for_the_rest() {
 // ---- the picker ---------------------------------------------------------------
 
 fn files() -> Snapshot {
-    Session::new(12, 60)
-        .command("true", "one src/a.rs\ntwo src/b.rs and docs/notes.md\nthree /etc/hosts\n")
-        .prompt()
+    Session::new(12, 60).command("true", "one src/a.rs\ntwo src/b.rs and docs/notes.md\nthree /etc/hosts\n").prompt()
 }
 
 fn picker_with(snap: Snapshot, user: &str) -> Picker {
@@ -757,7 +752,10 @@ fn matches_are_marked_and_the_rest_is_dim() {
     press(&mut p, &[UP, SELECT, UP, UP]);
     let raw = p.render();
     assert!(raw.contains("\x1b[0;2mone \x1b[0;4msrc/a.rs"), "a match, underlined: {raw:?}");
-    assert!(raw.contains("\x1b[0;2mtwo \x1b[0;7msrc/b.rs\x1b[0;2m and \x1b[0;4;32mdocs/notes.md"), "the current one reversed, a selected one green: {raw:?}");
+    assert!(
+        raw.contains("\x1b[0;2mtwo \x1b[0;7msrc/b.rs\x1b[0;2m and \x1b[0;4;32mdocs/notes.md"),
+        "the current one reversed, a selected one green: {raw:?}"
+    );
     press(&mut p, &[DOWN]);
     assert!(p.render().contains("\x1b[0;30;42mdocs/notes.md"), "current and selected");
     assert!(p.render().contains("1 selected"));

@@ -1,7 +1,7 @@
 //! Tests of the terminal model on its own: hand-written cases, and random
 //! streams compared against the `vt100` crate as an independent reference.
 
-use plucky::term::{Watcher, Snapshot};
+use plucky::term::{Snapshot, Watcher};
 
 fn rec(rows: usize, cols: usize) -> Watcher {
     Watcher::new(rows, cols, 1000)
@@ -567,8 +567,19 @@ impl Rng {
 }
 
 const WORDS: &[&str] = &[
-    "src/main.rs", "hello", "a", "日本語", "été", "cafe\u{301}", "──────", "x y z", "🙂", "0123456789",
-    "The quick brown fox jumps over the lazy dog", "/usr/local/bin", "--flag=value",
+    "src/main.rs",
+    "hello",
+    "a",
+    "日本語",
+    "été",
+    "cafe\u{301}",
+    "──────",
+    "x y z",
+    "🙂",
+    "0123456789",
+    "The quick brown fox jumps over the lazy dog",
+    "/usr/local/bin",
+    "--flag=value",
 ];
 
 /// A stream using only what the reference emulator and this one both claim
@@ -676,9 +687,20 @@ fn the_fast_path_for_plain_text_changes_nothing() {
         for _ in 0..rng.below(30) {
             let at = rng.below(stream.len() + 1);
             let junk: &[u8] = [
-                &b"\x1b[1;2\x18text"[..], b"\x1b[<1;2;3zzz", b"\x1b]0;title\x1b\\after", b"\x1bPdcs\x1b\\after",
-                b"\x1b[12\x1b[3mA", b"\xff\xfe", b"\xe6\x97", b"\x7f", b"\x1b", b"\xc2\x9b31m", b"\x1b[?7l", b"\x1b[?7h",
-                b"\x1b_apc\x07still\x1b\\", b"\x00\x1a",
+                &b"\x1b[1;2\x18text"[..],
+                b"\x1b[<1;2;3zzz",
+                b"\x1b]0;title\x1b\\after",
+                b"\x1bPdcs\x1b\\after",
+                b"\x1b[12\x1b[3mA",
+                b"\xff\xfe",
+                b"\xe6\x97",
+                b"\x7f",
+                b"\x1b",
+                b"\xc2\x9b31m",
+                b"\x1b[?7l",
+                b"\x1b[?7h",
+                b"\x1b_apc\x07still\x1b\\",
+                b"\x00\x1a",
             ][rng.below(14)];
             // Only between characters, so that the stream stays as valid as it was.
             if at == stream.len() || stream[at] < 0x80 {

@@ -60,10 +60,10 @@ impl Row {
     /// Before cells are shifted along the row: the filler in the last cell
     /// means something only there.
     fn unpad(&mut self) {
-        if let Some(last) = self.cells.last_mut() {
-            if *last == PAD {
-                *last = ' ';
-            }
+        if let Some(last) = self.cells.last_mut()
+            && *last == PAD
+        {
+            *last = ' ';
         }
     }
 
@@ -251,9 +251,7 @@ impl Term {
         if self.history.len() > self.max_history {
             self.history.pop_front();
             self.base += 1;
-            while self.commands.len() > 1
-                && self.commands[0].end.is_some_and(|e| e <= self.base)
-            {
+            while self.commands.len() > 1 && self.commands[0].end.is_some_and(|e| e <= self.base) {
                 self.commands.pop_front();
             }
         }
@@ -477,8 +475,8 @@ impl Term {
                 }
             }
             1 => {
-                for y in 0..cy {
-                    self.screen[y].clear();
+                for row in self.screen.iter_mut().take(cy) {
+                    row.clear();
                 }
                 self.screen[cy].erase(0, cx + 1);
             }
@@ -534,43 +532,23 @@ impl Term {
             b'A' => {
                 if open {
                     self.commands.pop_back();
-                } else if let Some(c) = self.commands.back_mut() {
-                    if c.end.is_none() {
-                        c.end = Some(line + (self.cx > 0) as u64);
-                    }
+                } else if let Some(c) = self.commands.back_mut()
+                    && c.end.is_none()
+                {
+                    c.end = Some(line + (self.cx > 0) as u64);
                 }
-                self.commands.push_back(Command {
-                    prompt: line,
-                    input: None,
-                    output: None,
-                    end: None,
-                    exit: None,
-                    cwd: None,
-                    text: String::new(),
-                });
+                self.commands.push_back(Command { prompt: line, input: None, output: None, end: None, exit: None, cwd: None, text: String::new() });
             }
             b'B' => {
                 let at = Some((line, self.cx));
                 if open {
                     self.commands.back_mut().unwrap().input = at;
                 } else {
-                    self.commands.push_back(Command {
-                        prompt: line,
-                        input: at,
-                        output: None,
-                        end: None,
-                        exit: None,
-                        cwd: None,
-                        text: String::new(),
-                    });
+                    self.commands.push_back(Command { prompt: line, input: at, output: None, end: None, exit: None, cwd: None, text: String::new() });
                 }
             }
             b'C' => {
-                let text = if open {
-                    self.typed(self.commands.back().unwrap().input)
-                } else {
-                    String::new()
-                };
+                let text = if open { self.typed(self.commands.back().unwrap().input) } else { String::new() };
                 let cwd = self.cwd.clone();
                 if open {
                     let c = self.commands.back_mut().unwrap();
@@ -578,28 +556,18 @@ impl Term {
                     c.output = Some(line);
                     c.cwd = cwd;
                 } else {
-                    self.commands.push_back(Command {
-                        prompt: line,
-                        input: None,
-                        output: Some(line),
-                        end: None,
-                        exit: None,
-                        cwd,
-                        text,
-                    });
+                    self.commands.push_back(Command { prompt: line, input: None, output: Some(line), end: None, exit: None, cwd, text });
                 }
             }
             b'D' => {
                 let end = line + (self.cx > 0) as u64;
-                let exit = params
-                    .get(2)
-                    .and_then(|p| std::str::from_utf8(p).ok())
-                    .and_then(|s| s.parse().ok());
-                if let Some(c) = self.commands.back_mut() {
-                    if c.output.is_some() && c.end.is_none() {
-                        c.end = Some(end);
-                        c.exit = exit;
-                    }
+                let exit = params.get(2).and_then(|p| std::str::from_utf8(p).ok()).and_then(|s| s.parse().ok());
+                if let Some(c) = self.commands.back_mut()
+                    && c.output.is_some()
+                    && c.end.is_none()
+                {
+                    c.end = Some(end);
+                    c.exit = exit;
                 }
             }
             _ => {}
@@ -632,7 +600,7 @@ impl Term {
         let Ok(url) = std::str::from_utf8(url) else { return };
         let Some(rest) = url.strip_prefix("file://") else { return };
         let Some(slash) = rest.find('/') else { return };
-        let raw = rest[slash..].as_bytes();
+        let raw = &rest.as_bytes()[slash..];
         let mut out = Vec::with_capacity(raw.len());
         let mut i = 0;
         while i < raw.len() {
@@ -739,17 +707,15 @@ impl Term {
 
         let (ny, nx) = locate(self.cy, self.cx);
         for c in self.commands.iter_mut() {
-            let fix = |line: u64| -> u64 {
-                if line < sb { line } else { sb + locate((line - sb) as usize, 0).0 as u64 }
-            };
+            let fix = |line: u64| -> u64 { if line < sb { line } else { sb + locate((line - sb) as usize, 0).0 as u64 } };
             c.prompt = fix(c.prompt);
             c.output = c.output.map(fix);
             c.end = c.end.map(fix);
-            if let Some((line, col)) = c.input {
-                if line >= sb {
-                    let (y, x) = locate((line - sb) as usize, col);
-                    c.input = Some((sb + y as u64, x));
-                }
+            if let Some((line, col)) = c.input
+                && line >= sb
+            {
+                let (y, x) = locate((line - sb) as usize, col);
+                c.input = Some((sb + y as u64, x));
             }
         }
 
@@ -808,13 +774,7 @@ impl Term {
             add(&row.text(), row.wrapped && y < last);
         }
         let count = lines.len();
-        let to_line = |abs: u64| -> usize {
-            if abs < first {
-                0
-            } else {
-                line_of.get((abs - first) as usize).copied().unwrap_or(count)
-            }
-        };
+        let to_line = |abs: u64| -> usize { if abs < first { 0 } else { line_of.get((abs - first) as usize).copied().unwrap_or(count) } };
         let mut commands = Vec::new();
         for c in &self.commands {
             let Some(output) = c.output else { continue };
@@ -886,10 +846,8 @@ impl vte::Perform for Term {
                 }
                 self.pending = false;
             }
-            b'\t' => {
-                if !self.pending {
-                    self.cx = ((self.cx / 8 + 1) * 8).min(self.cols - 1);
-                }
+            b'\t' if !self.pending => {
+                self.cx = ((self.cx / 8 + 1) * 8).min(self.cols - 1);
             }
             _ => {}
         }
@@ -1122,12 +1080,7 @@ fn unfinished(bytes: &[u8]) -> usize {
 
 impl Watcher {
     pub fn new(rows: usize, cols: usize, max_history: usize) -> Watcher {
-        Watcher {
-            parser: vte::Parser::new(),
-            term: Term::new(rows, cols, max_history),
-            carry: [0; 4],
-            carry_len: 0,
-        }
+        Watcher { parser: vte::Parser::new(), term: Term::new(rows, cols, max_history), carry: [0; 4], carry_len: 0 }
     }
 
     /// Feed output to the model.

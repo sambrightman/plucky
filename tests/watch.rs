@@ -107,8 +107,7 @@ fn terminal_settings_are_restored() {
     let text = p.text();
     // PENDIN (0x20000000 in lflag on macOS) is not a setting but a note the
     // kernel leaves itself when input is waiting as the mode changes.
-    let lines: Vec<String> =
-        text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.replace("lflag=200005cb", "lflag=5cb")).collect();
+    let lines: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.replace("lflag=200005cb", "lflag=5cb")).collect();
     assert_eq!(lines.len(), 3, "{text:?}");
     assert_eq!(lines[0], lines[1]);
     assert_eq!(lines[0], lines[2]);
@@ -210,7 +209,12 @@ fn a_watcher_inside_a_watcher_steps_aside() {
 
 #[test]
 fn the_shell_still_starts_if_the_socket_cannot_be_made() {
-    let mut p = Pty::spawn(&[PLUCKY, "watch", "--socket", "/nonexistent/dir/sock", "--", "sh", "-c", "echo ran off=$PLUCKY_OFF sock=$PLUCKY_SOCK.; exit 4"], &[], 24, 80);
+    let mut p = Pty::spawn(
+        &[PLUCKY, "watch", "--socket", "/nonexistent/dir/sock", "--", "sh", "-c", "echo ran off=$PLUCKY_OFF sock=$PLUCKY_SOCK.; exit 4"],
+        &[],
+        24,
+        80,
+    );
     p.expect("not watching");
     p.expect("ran off=1 sock=.");
     assert_eq!(p.finish(), 4);
@@ -232,7 +236,8 @@ fn the_socket_is_private_and_removed_afterwards() {
 
 #[test]
 fn login_shells_are_started_as_login_shells() {
-    let mut p = Pty::spawn(&[PLUCKY, "watch", "--login", "--", "bash", "--norc", "--noprofile", "-c", "shopt -q login_shell && echo is-login"], &[], 24, 80);
+    let mut p =
+        Pty::spawn(&[PLUCKY, "watch", "--login", "--", "bash", "--norc", "--noprofile", "-c", "shopt -q login_shell && echo is-login"], &[], 24, 80);
     p.expect("is-login");
     p.finish();
 }
@@ -255,14 +260,7 @@ fn a_shell_session_is_watched_command_by_command() {
     let got: Vec<(&str, Vec<&str>, Option<i32>, &str)> = snap
         .commands
         .iter()
-        .map(|c| {
-            (
-                c.text.as_str(),
-                snap.lines[c.output..c.end].iter().map(String::as_str).collect(),
-                c.exit,
-                c.cwd.as_deref().unwrap_or(""),
-            )
-        })
+        .map(|c| (c.text.as_str(), snap.lines[c.output..c.end].iter().map(String::as_str).collect(), c.exit, c.cwd.as_deref().unwrap_or("")))
         .collect();
     let sub = format!("{home}/sub dir");
     assert_eq!(

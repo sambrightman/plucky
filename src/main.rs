@@ -31,8 +31,7 @@ fn main() {
     let rest: Vec<String> = args.collect();
     match sub.as_str() {
         "watch" => {
-            let mut opts =
-                watch::Options { cmd: Vec::new(), login: false, socket: None, history: 50_000 };
+            let mut opts = watch::Options { cmd: Vec::new(), login: false, socket: None, history: 50_000 };
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -43,10 +42,7 @@ fn main() {
                     }
                     "--history" => {
                         i += 1;
-                        opts.history = rest
-                            .get(i)
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or_else(|| fail("--history needs a number"));
+                        opts.history = rest.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| fail("--history needs a number"));
                     }
                     "--" => {
                         opts.cmd = rest[i + 1..].to_vec();
@@ -60,11 +56,7 @@ fn main() {
         }
         "dump" => {
             let json = rest.iter().any(|a| a == "--json");
-            let rows = rest
-                .iter()
-                .position(|a| a == "--rows")
-                .and_then(|i| rest.get(i + 1))
-                .and_then(|s| s.parse().ok());
+            let rows = rest.iter().position(|a| a == "--rows").and_then(|i| rest.get(i + 1)).and_then(|s| s.parse().ok());
             let snap = watch::fetch(&socket(), rows).unwrap_or_else(|e| fail(e));
             if json {
                 println!("{}", serde_json::to_string(&snap).unwrap());
@@ -88,11 +80,7 @@ fn main() {
             }
         }
         "pick" | "matches" => {
-            let depth = rest
-                .iter()
-                .position(|a| a == "--depth")
-                .and_then(|i| rest.get(i + 1))
-                .and_then(|s| s.parse().ok());
+            let depth = rest.iter().position(|a| a == "--depth").and_then(|i| rest.get(i + 1)).and_then(|s| s.parse().ok());
             let config = plucky::config::Config::from_files().unwrap_or_else(|e| fail(e));
             let rows = (config.rows > 0).then_some(config.rows);
             let snap = watch::fetch(&socket(), rows).unwrap_or_else(|e| fail(e));

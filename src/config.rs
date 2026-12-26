@@ -336,7 +336,8 @@ impl Config {
             let mut best: Option<Key> = None;
             for (k, a) in keys {
                 // A later binding of a key is hidden by an earlier one.
-                if a == action && usable(k) && self.action(*k) == Some(a) && best.is_none_or(|b| k.name().chars().count() < b.name().chars().count()) {
+                if a == action && usable(k) && self.action(*k) == Some(a) && best.is_none_or(|b| k.name().chars().count() < b.name().chars().count())
+                {
                     best = Some(*k);
                 }
             }

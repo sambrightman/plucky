@@ -215,11 +215,7 @@ impl Picker {
 
     /// What an accept or copy acts on: the selection, or the current match.
     fn chosen(&self) -> Vec<&Match> {
-        if self.selected.is_empty() {
-            self.matches.get(self.cur).into_iter().collect()
-        } else {
-            self.selected.iter().collect()
-        }
+        if self.selected.is_empty() { self.matches.get(self.cur).into_iter().collect() } else { self.selected.iter().collect() }
     }
 
     fn insertion(&self, template: Option<&str>) -> Outcome {
@@ -227,10 +223,7 @@ impl Picker {
         if chosen.is_empty() {
             return Outcome::Cancel;
         }
-        let words: Vec<String> = chosen
-            .iter()
-            .map(|m| if self.config.quote { shell_quote(&m.text) } else { m.text.clone() })
-            .collect();
+        let words: Vec<String> = chosen.iter().map(|m| if self.config.quote { shell_quote(&m.text) } else { m.text.clone() }).collect();
         let joined = words.join(" ");
         Outcome::Insert(match template {
             Some(t) if t.contains("{}") => t.replace("{}", &joined),
@@ -241,8 +234,7 @@ impl Picker {
 
     fn start_hints(&mut self) {
         let (top, body) = (self.top, self.body());
-        let mut visible: Vec<usize> =
-            (0..self.matches.len()).filter(|&i| (top..top + body).contains(&self.row_of(&self.matches[i]))).collect();
+        let mut visible: Vec<usize> = (0..self.matches.len()).filter(|&i| (top..top + body).contains(&self.row_of(&self.matches[i]))).collect();
         // The nearest to where the user was looking get the best labels.
         visible.reverse();
         let chars = &self.config.hint_chars;
@@ -316,11 +308,7 @@ impl Picker {
             Action::Last => self.cur = n.saturating_sub(1),
             Action::PageUp | Action::PageDown => {
                 let body = self.body();
-                self.top = if action == Action::PageUp {
-                    self.top.saturating_sub(body)
-                } else {
-                    (self.top + body).min(self.home_top())
-                };
+                self.top = if action == Action::PageUp { self.top.saturating_sub(body) } else { (self.top + body).min(self.home_top()) };
                 // Bring the current match onto the page.
                 let (top, bottom) = (self.top, self.top + body);
                 let rows: Vec<usize> = self.matches.iter().map(|m| self.row_of(m)).collect();

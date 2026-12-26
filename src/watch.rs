@@ -288,7 +288,7 @@ pub fn run(mut opts: Options) -> ! {
     }
 
     let socket = opts.socket.clone().unwrap_or_else(default_socket);
-    let listener = (|| {
+    let listener = {
         if let Some(dir) = socket.parent() {
             use std::os::unix::fs::DirBuilderExt;
             let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
@@ -298,7 +298,7 @@ pub fn run(mut opts: Options) -> ! {
         let l = UnixListener::bind(&socket);
         unsafe { libc::umask(old) };
         l
-    })();
+    };
     let listener = match listener {
         Ok(l) => l,
         Err(e) => {
@@ -325,12 +325,7 @@ pub fn run(mut opts: Options) -> ! {
 
     let mut master: libc::c_int = -1;
     let pid = unsafe {
-        libc::forkpty(
-            &mut master,
-            std::ptr::null_mut(),
-            if have_termios { &mut termios } else { std::ptr::null_mut() },
-            &ws as *const _ as *mut _,
-        )
+        libc::forkpty(&mut master, std::ptr::null_mut(), if have_termios { &mut termios } else { std::ptr::null_mut() }, &ws as *const _ as *mut _)
     };
     if pid < 0 {
         eprintln!("plucky: cannot create a pseudo-terminal; not watching");
@@ -358,7 +353,8 @@ pub fn run(mut opts: Options) -> ! {
         }
     }
 
-    let queue = Arc::new(Queue { spare: Mutex::new(Vec::new()), items: Mutex::new((Vec::new(), 0, false)), ready: Condvar::new(), room: Condvar::new() });
+    let queue =
+        Arc::new(Queue { spare: Mutex::new(Vec::new()), items: Mutex::new((Vec::new(), 0, false)), ready: Condvar::new(), room: Condvar::new() });
 
     // The model.
     let history = opts.history;
@@ -467,11 +463,7 @@ fn signals(pipe: i32, master: i32, pid: i32, queue: &Queue) {
             libc::SIGCHLD => {
                 let mut status = 0;
                 if unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } == pid {
-                    let code = if libc::WIFEXITED(status) {
-                        libc::WEXITSTATUS(status)
-                    } else {
-                        128 + libc::WTERMSIG(status)
-                    };
+                    let code = if libc::WIFEXITED(status) { libc::WEXITSTATUS(status) } else { 128 + libc::WTERMSIG(status) };
                     EXIT_STATUS.store(code, Ordering::SeqCst);
                     // Let the copying thread read what is left and the terminal
                     // take it, then leave even if something still holds the
