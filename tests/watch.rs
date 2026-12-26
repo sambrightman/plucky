@@ -425,8 +425,8 @@ fn a_slow_terminal_still_gets_everything_after_the_program_has_gone() {
 fn the_watcher_does_not_hold_the_terminal_on_its_standard_input_or_output() {
     // So that a terminal emulator naming its tab after the foreground program
     // does not take the watcher for it: see `step_aside`.
-    let look =
-        "if [ -e /proc/$PPID/fd/0 ]; then readlink /proc/$PPID/fd/0 /proc/$PPID/fd/1; else lsof -a -p $PPID -d 0,1 -Fn | grep '^n'; fi; echo done";
+    // The watcher moves them just after it starts the command: give it a moment.
+    let look = "sleep 0.3; if [ -e /proc/$PPID/fd/0 ]; then readlink /proc/$PPID/fd/0 /proc/$PPID/fd/1; else lsof -a -p $PPID -d 0,1 -Fn | grep '^n'; fi; echo done";
     let mut p = Pty::spawn(&watched(&sh(look)), &[], 24, 80);
     p.expect("done");
     p.finish();
