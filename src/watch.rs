@@ -99,6 +99,8 @@ impl Queue {
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
 static EXIT_STATUS: AtomicI32 = AtomicI32::new(-1);
 static FINISHED: AtomicBool = AtomicBool::new(false);
+/// The terminal's input, once it has been moved off descriptor 0.
+static INPUT: AtomicI32 = AtomicI32::new(0);
 /// Bytes read from the command that the terminal has not taken yet.
 static UNWRITTEN: AtomicUsize = AtomicUsize::new(0);
 static SAVED_TERMIOS: OnceLock<libc::termios> = OnceLock::new();
@@ -122,7 +124,7 @@ fn finish(status: i32) -> ! {
     }
     if let Some(t) = SAVED_TERMIOS.get() {
         unsafe {
-            libc::tcsetattr(0, libc::TCSANOW, t);
+            libc::tcsetattr(INPUT.load(Ordering::SeqCst), libc::TCSANOW, t);
         }
     }
     if let Some(p) = SOCKET_PATH.lock().unwrap().take() {
@@ -197,6 +199,40 @@ fn output_fd() -> i32 {
         }
     }
     1
+}
+
+/// Move the terminal off descriptors 0 and 1, and return where its input and
+/// output now are.
+///
+/// A terminal emulator that names its tab after the program in the
+/// foreground finds that program among those whose input or output is the
+/// tab's terminal. That would always be the watcher, and never the shell or
+/// editor the user is looking at, which are on the watcher's terminal and not
+/// the tab's. With the watcher's own input and output elsewhere, iTerm2 for
+/// one falls back to the innermost foreground program, which is the right
+/// answer. Standard error stays, for messages.
+fn step_aside() -> (i32, i32) {
+    let output = output_fd();
+    unsafe {
+        let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
+        let mut input = 0;
+        if null >= 0 && libc::isatty(0) == 1 {
+            let moved = libc::fcntl(0, libc::F_DUPFD_CLOEXEC, 10);
+            if moved >= 0 {
+                input = moved;
+                INPUT.store(moved, Ordering::SeqCst);
+                libc::dup2(null, 0);
+            }
+        }
+        // Only if the output has a descriptor of its own already.
+        if null >= 0 && output != 1 {
+            libc::dup2(null, 1);
+        }
+        if null > 2 {
+            libc::close(null);
+        }
+        (input, output)
+    }
 }
 
 /// Copy the command's output to the terminal and to the model, until the
@@ -344,12 +380,13 @@ pub fn run(mut opts: Options) -> ! {
             libc::sigaction(sig, &sa, std::ptr::null_mut());
         }
     }
+    let (input, output) = step_aside();
     if have_termios {
         let _ = SAVED_TERMIOS.set(termios);
         let mut raw = termios;
         unsafe {
             libc::cfmakeraw(&mut raw);
-            libc::tcsetattr(0, libc::TCSANOW, &raw);
+            libc::tcsetattr(input, libc::TCSANOW, &raw);
         }
     }
 
@@ -373,7 +410,7 @@ pub fn run(mut opts: Options) -> ! {
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         loop {
-            let n = unsafe { libc::read(0, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+            let n = unsafe { libc::read(input, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
             if n > 0 {
                 if !write_all(master, &buf[..n as usize]) {
                     return;
@@ -385,7 +422,7 @@ pub fn run(mut opts: Options) -> ! {
     });
 
     // The command's output to the terminal.
-    if !copy(master, output_fd(), &queue) {
+    if !copy(master, output, &queue) {
         unsafe { libc::kill(pid, libc::SIGHUP) };
     }
     // Nothing more to copy. The signal thread reports the exit status.
@@ -455,7 +492,7 @@ fn signals(pipe: i32, master: i32, pid: i32, queue: &Queue) {
         }
         match byte as i32 {
             libc::SIGWINCH => {
-                if let Some(ws) = window_size(0) {
+                if let Some(ws) = window_size(INPUT.load(Ordering::SeqCst)) {
                     unsafe { libc::ioctl(master, libc::TIOCSWINSZ, &ws) };
                     queue.push(Msg::Resize(ws.ws_row as usize, ws.ws_col as usize));
                 }

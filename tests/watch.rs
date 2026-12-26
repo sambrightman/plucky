@@ -420,3 +420,15 @@ fn a_slow_terminal_still_gets_everything_after_the_program_has_gone() {
     assert_eq!(text.matches('x').count(), 100000);
     assert!(text.ends_with("the-end\r\n"), "{:?}", &text[text.len().saturating_sub(40)..]);
 }
+
+#[test]
+fn the_watcher_does_not_hold_the_terminal_on_its_standard_input_or_output() {
+    // So that a terminal emulator naming its tab after the foreground program
+    // does not take the watcher for it: see `step_aside`.
+    let look =
+        "if [ -e /proc/$PPID/fd/0 ]; then readlink /proc/$PPID/fd/0 /proc/$PPID/fd/1; else lsof -a -p $PPID -d 0,1 -Fn | grep '^n'; fi; echo done";
+    let mut p = Pty::spawn(&watched(&sh(look)), &[], 24, 80);
+    p.expect("done");
+    p.finish();
+    assert_eq!(p.text().matches("/dev/null").count(), 2, "{:?}", p.text());
+}
