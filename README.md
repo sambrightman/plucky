@@ -231,7 +231,8 @@ there this follows xterm, and the test file says where.
 
 ## Known limits
 
-- bash only, and only tested on macOS. Nothing is macOS-specific by design.
+- bash only. The tests run on macOS and Linux; in daily use it has only been
+  tried in iTerm2 on macOS.
 - While the picker is open the prompt line itself is not shown: bash clears
   it before running a key binding and draws it again afterwards. On a full
   screen the status line sits on that row.
