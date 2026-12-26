@@ -228,15 +228,22 @@ impl Shell {
         // one that follows the command's own echo.
         self.count += 1;
         let start = Instant::now();
+        // Only what is new is searched each time round: the output can be
+        // megabytes, arriving a kilobyte at a time.
+        let mut from = 0;
         loop {
-            let text = self.pty.text();
-            if let Some(i) = text.find('\n')
-                && text[i..].contains("ready$ ")
-            {
-                break;
+            let out = &self.pty.out;
+            if from == 0 {
+                from = out.iter().position(|&b| b == b'\n').unwrap_or(0);
             }
-            assert!(self.pty.read_some(50).is_some(), "the shell exited: {text:?}");
-            assert!(start.elapsed() < Duration::from_secs(20), "no prompt after {cmd:?}: {text:?}");
+            if from > 0 {
+                if find(&out[from..], b"ready$ ").is_some() {
+                    break;
+                }
+                from = from.max(out.len().saturating_sub(7));
+            }
+            assert!(self.pty.read_some(50).is_some(), "the shell exited: {:?}", self.pty.text());
+            assert!(start.elapsed() < Duration::from_secs(60), "no prompt after {cmd:?}: {:?}", tail(&self.pty.text()));
         }
         // Let the marks that follow the prompt text arrive too.
         while self.pty.read_some(20) != Some(0) {}
@@ -245,4 +252,13 @@ impl Shell {
     pub fn snapshot(&self) -> plucky::term::Snapshot {
         plucky::watch::fetch(&self.socket, None).unwrap()
     }
+}
+
+/// The end of a long text, for a message.
+fn tail(text: &str) -> &str {
+    let mut i = text.len().saturating_sub(400);
+    while !text.is_char_boundary(i) {
+        i += 1;
+    }
+    &text[i..]
 }
