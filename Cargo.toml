@@ -1,6 +1,6 @@
 [package]
 name = "plucky"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "Pick strings out of what the terminal has already shown, from the keyboard"
 license = "MIT OR Apache-2.0"
