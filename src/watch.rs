@@ -358,6 +358,16 @@ pub fn run(mut opts: Options) -> ! {
         libc::fcntl(pipe[1], libc::F_SETFD, libc::FD_CLOEXEC);
     }
     SIGNAL_PIPE.store(pipe[1], Ordering::SeqCst);
+    // Before the command starts: one that ends at once must not have done so
+    // before anything is listening for that, or its exit is never seen.
+    unsafe {
+        for sig in [libc::SIGWINCH, libc::SIGCHLD, libc::SIGTERM, libc::SIGHUP] {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as usize;
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        }
+    }
 
     let mut master: libc::c_int = -1;
     let pid = unsafe {
@@ -373,12 +383,6 @@ pub fn run(mut opts: Options) -> ! {
     }
     unsafe {
         libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
-        for sig in [libc::SIGWINCH, libc::SIGCHLD, libc::SIGTERM, libc::SIGHUP] {
-            let mut sa: libc::sigaction = std::mem::zeroed();
-            sa.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as usize;
-            sa.sa_flags = libc::SA_RESTART;
-            libc::sigaction(sig, &sa, std::ptr::null_mut());
-        }
     }
     let (input, output) = step_aside();
     if have_termios {
