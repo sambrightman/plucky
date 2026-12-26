@@ -49,7 +49,7 @@ it keeps the output itself.
 Install with cargo, which puts `plucky` in `~/.cargo/bin`:
 
 ```
-cargo install --git https://github.com/sambrightman/plucky
+cargo install plucky
 ```
 
 or build a checkout with `cargo build --release`; the binary is then
